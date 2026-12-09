@@ -1,0 +1,7 @@
+# --verify (고정 코드와 V5/V6 백테스트 비교)에 추가로 필요한 패키지
+# btc_v4.py / btc_v5.py / btc_v6.py가 모듈 첫 줄에서 matplotlib, lightgbm을 import한다
+# 설치: python -m pip install -r requirements-verify.txt
+-r requirements.txt
+matplotlib>=3.7
+lightgbm>=4.0
+scikit-learn>=1.3

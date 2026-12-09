@@ -1,0 +1,6 @@
+# paper_trading/ 와 live_trading/ 실행에 필요한 패키지
+# 설치: python -m pip install -r requirements.txt
+numpy>=1.24
+pandas>=2.0
+requests>=2.31
+PyJWT>=2.0        # live_trading/upbit_client.py (import jwt)
