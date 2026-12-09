@@ -1,0 +1,9 @@
+[Unit]
+Description=Telegram alert when %i fails
+
+[Service]
+Type=oneshot
+User=__USER__
+WorkingDirectory=__DIR__
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=__PY__ notify.py "서버 작업 실패: %i  (로그 확인: bash server/status.sh)"

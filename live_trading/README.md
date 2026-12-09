@@ -37,6 +37,9 @@
 - 2단계 첫 실행의 `--adopt`는 계좌에 있는 대상 코인(1단계에서 직접 산 것)을 봇 몫으로 넘긴다. 1단계 포지션 없이 시작하면 `--adopt` 없이 실행한다. `--adopt`는 장부가 처음 만들어질 때만 쓸 수 있다.
 - 2단계에서 한도를 낮추지 않는다. 낮추면 1단계 포지션 중 한도를 넘는 만큼을 바로 판다.
 
+## 클라우드 서버에서 24시간 돌리기
+PC·VPN 없이 리눅스 서버(AWS Lightsail 서울 등, 월 약 7천~1만 원)에서 매일 매매와 급락 감시를 자동으로 돌리고 텔레그램으로 결과를 받는 방법: [server/README_SERVER.md](server/README_SERVER.md)
+
 ## 매일 자동 실행 (작업 스케줄러)
 판단에 쓰는 바이낸스 UTC 00시 1시간봉은 **한국 시간 10:00에 마감**된다. 그 전에 돌리면 어제 데이터라 매매하지 않으므로 매일 **10:20**에 실행한다.
 
@@ -84,6 +87,7 @@ powershell -ExecutionPolicy Bypass -File .\install_live_task.ps1
 - 기본: Windows 알림(작업 표시줄 풍선)과 `guard_console.log`
 - 휴대폰으로 받으려면 텔레그램: `guard_alert.env.example`을 `guard_alert.env`로 복사해 봇 토큰과 chat id를 넣고 `guard_config.json`의 `"telegram": true`
 - 시험: `python guard.py --test-alert`
+- 텔레그램을 켜면 매일 매매(`live_trade.py`) 결과와 오류도 같은 채팅으로 온다
 
 ### 실행 (PowerShell)
 ```powershell
@@ -120,4 +124,4 @@ GitHub에서 ZIP을 받아 덮어쓸 때 아래 파일은 **내 PC에만 있으�
 - 업비트 수수료 0.05%는 백테스트 가정(0.15~0.20%)보다 낮다
 - 이 코드는 업비트 실제 API에 연결해 시험하지 못했다(개발 환경에서 접속 차단). 주문 로직은 가짜 거래소로 300일 시뮬레이션해 검증했다
 - 기록: `live_log.csv`(주문, 감시 매도는 mode `GUARD_LIVE`/`GUARD_DRY`), `live_console.log`(실행 출력), `live_state.json`(실전 상태·장부), `dry_state.json`(dry run 상태·가상 장부)
-- 오프라인 테스트: `python test_live_trade.py` (가짜 거래소, 네트워크·키 불필요)
+- 오프라인 테스트: `python test_live_trade.py` (가짜 거래소, 네트워크·키 불필요), `python test_notify.py`
