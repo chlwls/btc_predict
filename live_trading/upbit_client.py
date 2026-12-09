@@ -2,12 +2,18 @@
 
 import hashlib
 import uuid
+from decimal import Decimal, ROUND_DOWN
 from urllib.parse import urlencode, unquote
 
 import jwt
 import requests
 
 BASE = "https://api.upbit.com/v1"
+
+
+def volume_str(volume):
+    """8 decimals, rounded DOWN so a full sell never asks for more than the balance."""
+    return str(Decimal(repr(float(volume))).quantize(Decimal("0.00000001"), rounding=ROUND_DOWN))
 
 
 class UpbitClient:
@@ -51,17 +57,20 @@ class UpbitClient:
         return self._check(r)
 
     def sell_market(self, market, volume):
-        params = {"market": market, "side": "ask", "ord_type": "market", "volume": f"{volume:.8f}"}
+        params = {"market": market, "side": "ask", "ord_type": "market", "volume": volume_str(volume)}
         r = requests.post(f"{BASE}/orders", json=params, headers=self._headers(params), timeout=self.timeout)
         return self._check(r)
 
 
 class DryRunClient:
-    """Reads real public data (and real balances if keys are given) but never orders."""
+    """Reads real public data (and real balances if keys are given) but never orders.
 
-    def __init__(self, real=None, virtual_krw=500_000):
+    Without keys the balances are the virtual account kept in dry_state.json.
+    """
+
+    def __init__(self, real=None, virtual_balances=None):
         self.real = real
-        self.virtual_krw = virtual_krw
+        self.virtual = dict(virtual_balances or {})
         self._pub = UpbitClient("", "")
 
     def krw_markets(self):
@@ -71,7 +80,7 @@ class DryRunClient:
         return self._pub.prices(markets)
 
     def balances(self):
-        return self.real.balances() if self.real else {"KRW": float(self.virtual_krw)}
+        return self.real.balances() if self.real else dict(self.virtual)
 
     def buy_market_krw(self, market, krw):
         return {"dry_run": True, "market": market, "side": "bid", "krw": krw}

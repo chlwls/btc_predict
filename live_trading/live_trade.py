@@ -3,12 +3,17 @@
 Default is DRY RUN: computes and prints the orders, places nothing.
 Real orders only with --live.
 
-  python live_trade.py                 # dry run (virtual 500,000 KRW if no keys)
+  python live_trade.py                 # dry run (virtual 300,000 KRW if no keys)
   python live_trade.py --live          # real orders
+  python live_trade.py --live --adopt  # first live run: hand the coins already in the account to the bot
   python live_trade.py --live --force  # re-run today's decision
 
 Signals: Binance USDT 1h data (the data the strategy was validated on).
 Execution: Upbit KRW market orders. Coins not listed on Upbit KRW stay in cash.
+
+The bot keeps its own ledger (cash + coin volumes it owns) in the state file.
+It only values and trades what is in that ledger, so other KRW or coins in the
+same account are never sold and never hide a loss from the kill switch.
 """
 
 import argparse
@@ -16,6 +21,7 @@ import csv
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,14 +38,17 @@ from upbit_client import UpbitClient, DryRunClient  # noqa: E402
 CONFIG = ROOT / "config.json"
 KEYS = ROOT / "upbit_keys.env"
 STATE = ROOT / "live_state.json"
+DRY_STATE = ROOT / "dry_state.json"
 LOG = ROOT / "live_log.csv"
 
 DEFAULT_CONFIG = {
-    "capital_cap_krw": 500_000,   # the bot never manages more than this
+    "capital_cap_krw": 300_000,   # the bot never manages more than this
     "kill_drawdown": 0.36,        # halt if managed value falls 36% below its peak (1.5x backtest MDD)
     "rebalance_tolerance": 0.10,  # act on a coin only if off target by >= 10% of one slot
     "min_order_krw": 5_000,       # Upbit minimum order
     "fee_buffer": 0.002,          # keep 0.2% of KRW aside for fees
+    "upbit_fee": 0.0005,          # Upbit KRW market fee, used by the dry-run simulation
+    "order_pause_sec": 0.25,      # pause between real orders (Upbit rate limits)
 }
 LOG_COLUMNS = ["time_utc", "decision_time_utc", "mode", "market", "side", "krw", "volume",
                "price", "target_weight", "result"]
@@ -71,6 +80,68 @@ def load_keys():
 
 def market_of(symbol):
     return "KRW-" + symbol.replace("USDT", "")
+
+
+def currency_of(symbol):
+    return symbol.replace("USDT", "")
+
+
+def new_state():
+    return {"units": {}, "last_decision": None, "peak": 0.0, "halted": False,
+            "frozen_hash": frozen_hash(), "cash": None, "holdings": {}}
+
+
+def init_ledger(state, balances, prices, cfg, adopt):
+    """First run: decide what the bot owns. Without --adopt it owns no coins."""
+    holdings, adopted = {}, 0.0
+    if adopt:
+        for s in P.UNIVERSE:
+            c, m = currency_of(s), market_of(s)
+            if m in prices and balances.get(c, 0.0) > 0:
+                holdings[c] = balances[c]
+                adopted += balances[c] * prices[m]
+    state["holdings"] = holdings
+    state["cash"] = min(balances.get("KRW", 0.0), max(0.0, cfg["capital_cap_krw"] - adopted))
+    return adopted
+
+
+def bot_balances(state, balances):
+    """The bot's share of the account: its ledger, clamped to what is really there."""
+    out = {"KRW": min(state["cash"], balances.get("KRW", 0.0))}
+    for c, v in state["holdings"].items():
+        out[c] = min(v, balances.get(c, 0.0))
+    return out
+
+
+def check_data(panel, d):
+    """Every coin must have fresh data. A missing coin would otherwise be sold."""
+    bad = []
+    for s in P.UNIVERSE:
+        if s not in panel or panel[s].last_valid_index() is None or panel[s].last_valid_index() < d:
+            bad.append(s)
+    return bad
+
+
+def simulate_fills(state, orders, fee):
+    """Dry run: apply the planned orders to the ledger as if filled at the planned price."""
+    for o in orders:
+        c = o["market"].replace("KRW-", "")
+        if o["side"] == "ask":
+            vol = min(o["volume"], state["holdings"].get(c, 0.0))
+            state["holdings"][c] = state["holdings"].get(c, 0.0) - vol
+            state["cash"] += vol * o["price"] * (1 - fee)
+        else:
+            state["cash"] -= o["krw"] * (1 + fee)
+            state["holdings"][c] = state["holdings"].get(c, 0.0) + o["krw"] / o["price"]
+
+
+def apply_real_fills(state, before, after, orders):
+    """Live: move the real balance changes of the traded coins into the ledger."""
+    state["cash"] = max(0.0, state["cash"] + after.get("KRW", 0.0) - before.get("KRW", 0.0))
+    for m in {o["market"] for o in orders}:
+        c = m.replace("KRW-", "")
+        state["holdings"][c] = max(0.0, state["holdings"].get(c, 0.0)
+                                   + after.get(c, 0.0) - before.get(c, 0.0))
 
 
 def latest_decision(panel):
@@ -133,23 +204,37 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--live", action="store_true", help="place real orders")
     ap.add_argument("--force", action="store_true", help="act again on an already handled decision")
+    ap.add_argument("--adopt", action="store_true",
+                    help="first run only: the universe coins already in the account become the bot's")
     a = ap.parse_args()
     cfg = load_config()
     mode = "LIVE" if a.live else "DRY_RUN"
+    state_file = STATE if a.live else DRY_STATE
 
     ak, sk = load_keys()
     if a.live and not (ak and sk):
         sys.exit("--live needs UPBIT_ACCESS_KEY / UPBIT_SECRET_KEY in upbit_keys.env")
     real = UpbitClient(ak, sk) if (ak and sk) else None
-    client = real if a.live else DryRunClient(real, cfg["capital_cap_krw"])
-    log(f"mode={mode} cap={cfg['capital_cap_krw']:,} KRW keys={'yes' if real else 'no'}")
 
-    state = json.loads(STATE.read_text()) if STATE.exists() else \
-        {"units": {}, "last_decision": None, "peak": 0.0, "halted": False, "frozen_hash": frozen_hash()}
+    state = json.loads(state_file.read_text()) if state_file.exists() else new_state()
+    state.setdefault("cash", None)
+    state.setdefault("holdings", {})
+    fresh = state["cash"] is None
+    if a.adopt and not fresh:
+        sys.exit(f"--adopt is only for the first run ({state_file.name} already has a ledger)")
+    if a.live:
+        client = real
+    else:
+        virtual = {"KRW": float(cfg["capital_cap_krw"])} if fresh else \
+            {"KRW": state["cash"], **state["holdings"]}
+        client = DryRunClient(real, virtual)
+    log(f"mode={mode} cap={cfg['capital_cap_krw']:,} KRW keys={'yes' if real else 'no'} "
+        f"state={state_file.name}")
+
     if state.get("frozen_hash") != frozen_hash():
-        log("WARNING: frozen strategy files changed since this live account started.")
+        log("WARNING: frozen strategy files changed since this account started.")
     if state.get("halted"):
-        log("HALTED by kill switch. Inspect, then delete 'halted' in live_state.json to resume.")
+        log(f"HALTED by kill switch. Inspect, then delete 'halted' in {state_file.name} to resume.")
         return
 
     panel = fetch_all()
@@ -157,18 +242,37 @@ def main():
     if age_h > 6:
         log(f"Signal data is stale ({age_h:.0f}h after decision bar). No orders.")
         return
+    bad = check_data(panel, d)
+    if bad or any(np.isnan(targets.get(s, np.nan)) for s in P.UNIVERSE):
+        log(f"Signal data missing or incomplete for {bad or 'some coins'}. No orders today.")
+        return
     if state["last_decision"] == str(d) and not a.force:
         log(f"Decision {d} already handled. Nothing to do (use --force to re-run).")
         return
 
-    units, weights = P.decide(state["units"], targets)
     markets = client.krw_markets()
     want_markets = [market_of(s) for s in P.UNIVERSE if market_of(s) in markets]
     prices = client.prices(want_markets)
     balances = client.balances()
-    orders, summ = plan_orders(weights, balances, prices, markets, cfg)
 
-    log(f"decision {d} | managed {summ['managed']:,.0f} KRW | capital {summ['capital']:,.0f} "
+    if fresh:
+        adopted = init_ledger(state, balances, prices, cfg, a.adopt)
+        if a.adopt and a.live and DRY_STATE.exists():
+            state["units"] = json.loads(DRY_STATE.read_text()).get("units", {})
+            log("units taken over from dry_state.json")
+        log(f"new ledger: cash {state['cash']:,.0f} KRW, adopted coins {adopted:,.0f} KRW")
+    ignored = [c for c in (currency_of(s) for s in P.UNIVERSE)
+               if balances.get(c, 0.0) > state["holdings"].get(c, 0.0) + 1e-12
+               and market_of(c + "USDT") in prices
+               and (balances[c] - state["holdings"].get(c, 0.0)) * prices[market_of(c + "USDT")] >= 1]
+    if ignored:
+        log(f"not the bot's, left untouched: {ignored}")
+
+    units, weights = P.decide(state["units"], targets)
+    mine = bot_balances(state, balances)
+    orders, summ = plan_orders(weights, mine, prices, markets, cfg)
+
+    log(f"decision {d} | bot equity {summ['managed']:,.0f} KRW | capital {summ['capital']:,.0f} "
         f"| slot {summ['slot']:,.0f} | tolerance {summ['tolerance']:,.0f}")
     if summ["not_on_upbit"]:
         log(f"not on Upbit KRW (kept as cash): {summ['not_on_upbit']}")
@@ -176,24 +280,26 @@ def main():
         flag = "" if market_of(s) in markets else "  (cash)"
         log(f"  {s:9s} target {weights[s]:6.1%}{flag}")
 
-    # Kill switch on the managed value.
-    state["peak"] = max(state.get("peak", 0.0), summ["capital"])
-    if state["peak"] > 0 and summ["capital"] < state["peak"] * (1 - cfg["kill_drawdown"]):
-        if a.live:
-            state["halted"] = True
-            STATE.write_text(json.dumps(state, indent=2))
-        log(f"KILL SWITCH: capital {summ['capital']:,.0f} < {1 - cfg['kill_drawdown']:.0%} of peak "
+    # Kill switch on the bot's own equity (its ledger), not capped and not the whole account.
+    state["peak"] = max(state.get("peak", 0.0), summ["managed"])
+    if state["peak"] > 0 and summ["managed"] < state["peak"] * (1 - cfg["kill_drawdown"]):
+        state["halted"] = True
+        state_file.write_text(json.dumps(state, indent=2))
+        log(f"KILL SWITCH: bot equity {summ['managed']:,.0f} < {1 - cfg['kill_drawdown']:.0%} of peak "
             f"{state['peak']:,.0f}. No orders. Trading halted.")
         return
 
     if not orders:
         log("No orders needed.")
+    errors = 0
     new_log = not LOG.exists()
     with LOG.open("a", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=LOG_COLUMNS)
         if new_log:
             w.writeheader()
-        for o in orders:
+        for i, o in enumerate(orders):
+            if a.live and i:
+                time.sleep(cfg["order_pause_sec"])
             try:
                 if o["side"] == "ask":
                     res = client.sell_market(o["market"], o["volume"])
@@ -202,6 +308,7 @@ def main():
                 result = "dry_run" if res.get("dry_run") else f"ok uuid={res.get('uuid')}"
             except Exception as e:  # keep going; one failed order must not block the rest
                 result = f"ERROR {e}"
+                errors += 1
             log(f"  {o['side']:3s} {o['market']:10s} {o['krw']:>10,.0f} KRW  -> {result}")
             w.writerow({"time_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                         "decision_time_utc": str(d), "mode": mode, "market": o["market"],
@@ -209,9 +316,21 @@ def main():
                         "price": o["price"], "target_weight": round(o["target_weight"], 4),
                         "result": result})
 
-    if a.live:  # dry runs never advance the live state
-        state.update(units=units, last_decision=str(d), frozen_hash=frozen_hash())
-        STATE.write_text(json.dumps(state, indent=2))
+    if a.live:
+        if orders:
+            time.sleep(1.0)  # let market orders settle before reading the balances again
+            apply_real_fills(state, balances, client.balances(), orders)
+    else:
+        simulate_fills(state, orders, cfg["upbit_fee"])
+    state["units"] = units
+    state["frozen_hash"] = frozen_hash()
+    if errors:
+        log(f"{errors} order(s) failed. Decision not marked done; run again to retry.")
+    else:
+        state["last_decision"] = str(d)
+    state_file.write_text(json.dumps(state, indent=2))
+    log(f"ledger: cash {state['cash']:,.0f} KRW, coins "
+        + ", ".join(f"{c} {v:.8f}" for c, v in state["holdings"].items() if v > 0))
     log("done")
 
 
