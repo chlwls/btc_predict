@@ -19,10 +19,14 @@ V5의 `TREND_ENS_SMOOTH`를 **2026-10-07에 고정**한 전략이다. 규칙은 
 - 목표 비중과 현재 비중 차이가 20%p를 넘을 때만 매매. 비용은 편도 0.15%로 가정
 
 ## 실행
+패키지는 저장소 루트의 venv에 설치한다 (루트 [README](../README.md#설치-venv-한-번만) 참고).
 ```
-pip install pandas numpy requests
+python -m pip install -r ..\requirements.txt          # 실행용
+python -m pip install -r ..\requirements-verify.txt   # --verify까지 쓸 때
+```
+```
 python paper_trade.py            # 한국 시간 10시 이후 하루 1번
-python paper_trade.py --verify   # 고정 코드가 V5 백테스트와 같은지 확인 (저장소 전체 필요)
+python paper_trade.py --verify   # 고정 코드가 V5 백테스트와 같은지 확인 (저장소 전체 + requirements-verify.txt 필요)
 ```
 며칠 빠뜨려도 다음 실행 때 빠진 날을 순서대로 채운다(최대 약 120일).
 
@@ -48,7 +52,7 @@ schtasks /Create /SC DAILY /ST 10:15 /TN BTC_Paper /TR "C:\경로\paper_trading\
 
 ```
 python paper_trade_multi.py                                  # 매일 1번
-python paper_trade_multi.py --verify ..\btc_prediction_v6\data   # V6 백테스트와 같은지 확인
+python paper_trade_multi.py --verify ..\btc_prediction_v6\data   # V6 백테스트와 같은지 확인 (requirements-verify.txt 필요)
 ```
 
 ### 6개월 뒤 평가 (미리 고정)

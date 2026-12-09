@@ -16,7 +16,7 @@
 | 최소 주문 | 5,000원 미만 주문은 하지 않는다. 목표와 차이가 1칸(한도/10)의 10% 미만이면 매매하지 않는다 |
 
 ## 준비 (한 번만)
-1. 패키지 설치: `python -m pip install pyjwt pandas numpy requests`
+1. 패키지 설치: 저장소 루트에서 venv를 만들고 `python -m pip install -r requirements.txt` (루트 [README](../README.md#설치-venv-한-번만) 참고)
 2. 업비트 → 마이페이지 → Open API 관리에서 키 발급
    - 권한은 **자산조회, 주문조회, 주문하기**만. **출금은 절대 체크하지 않는다**
    - 허용 IP에 본인 PC의 공인 IP를 등록한다 (집 IP가 바뀌면 다시 등록)
