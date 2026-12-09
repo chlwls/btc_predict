@@ -1,0 +1,20 @@
+[Unit]
+Description=BTC bot price guard (guard.py)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=20
+OnFailure=btc-fail@%n.service
+
+[Service]
+User=__USER__
+WorkingDirectory=__DIR__
+Environment=PYTHONIOENCODING=utf-8
+# GUARD_ARGS is empty (dry run) unless bot_mode.env says otherwise
+EnvironmentFile=-__DIR__/bot_mode.env
+ExecStart=/bin/sh -c 'exec __PY__ guard.py $GUARD_ARGS >> guard_console.log 2>&1'
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

@@ -35,6 +35,7 @@ import strategy_frozen as S  # noqa: E402
 from paper_trade_multi import fetch_all, frozen_hash  # noqa: E402
 from upbit_client import UpbitClient, DryRunClient  # noqa: E402
 from state_lock import file_lock  # noqa: E402
+import notify  # noqa: E402
 
 CONFIG = ROOT / "config.json"
 KEYS = ROOT / "upbit_keys.env"
@@ -55,8 +56,12 @@ LOG_COLUMNS = ["time_utc", "decision_time_utc", "mode", "market", "side", "krw",
                "price", "target_weight", "result"]
 
 
+_REPORT = []  # this run's lines, sent to Telegram at the end (if switched on)
+
+
 def log(msg):
     print(f"[LIVE] {msg}", flush=True)
+    _REPORT.append(str(msg))
 
 
 def load_config():
@@ -212,8 +217,18 @@ def main():
     mode = "LIVE" if a.live else "DRY_RUN"
     state_file = STATE if a.live else DRY_STATE
     # guard.py edits the same ledger when it sells intraday; never write it at the same time.
-    with file_lock(state_file):
-        run(a, cfg, mode, state_file)
+    _REPORT.clear()
+    title = f"BTC 매매 {'실전' if a.live else '드라이런'}"
+    try:
+        with file_lock(state_file):
+            run(a, cfg, mode, state_file)
+    except BaseException as e:
+        if not isinstance(e, KeyboardInterrupt):
+            detail = e.code if isinstance(e, SystemExit) else f"{type(e).__name__}: {e}"
+            if detail not in (None, 0):
+                notify.send(f"{title} 오류", "\n".join(_REPORT[-15:] + [f"오류: {detail}"]), log=print)
+        raise
+    notify.send(title, "\n".join(_REPORT), log=print)
 
 
 def run(a, cfg, mode, state_file):

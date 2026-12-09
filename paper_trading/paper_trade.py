@@ -30,16 +30,31 @@ def strategy_hash():
     return hashlib.sha256((ROOT / "strategy_frozen.py").read_bytes()).hexdigest()[:12]
 
 
+# api.binance.com refuses some countries / cloud IPs (HTTP 451/403). data-api.binance.vision
+# is Binance's public market-data host with the same klines, so it is tried next.
+KLINE_HOSTS = ["https://api.binance.com", "https://data-api.binance.vision"]
+_host = [0]  # index of the host that last worked
+
+
+def _get_klines(params):
+    last = None
+    for i in [_host[0]] + [j for j in range(len(KLINE_HOSTS)) if j != _host[0]]:
+        try:
+            r = requests.get(KLINE_HOSTS[i] + "/api/v3/klines", params=params, timeout=30)
+            r.raise_for_status()
+            _host[0] = i
+            return r.json()
+        except requests.RequestException as e:
+            last = e
+    raise last
+
+
 def fetch_recent(symbol="BTCUSDT", bars=FETCH_BARS):
-    url = "https://api.binance.com/api/v3/klines"
     end_ms = int(time.time() * 1000)
     cursor = end_ms - bars * 3600 * 1000
     rows = []
     while cursor < end_ms:
-        r = requests.get(url, params={"symbol": symbol, "interval": "1h",
-                                      "startTime": cursor, "limit": 1000}, timeout=30)
-        r.raise_for_status()
-        batch = r.json()
+        batch = _get_klines({"symbol": symbol, "interval": "1h", "startTime": cursor, "limit": 1000})
         if not batch:
             break
         rows.extend(batch)

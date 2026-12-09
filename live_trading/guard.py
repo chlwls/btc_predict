@@ -30,11 +30,11 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import requests
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import live_trade as L  # noqa: E402
+import notify  # noqa: E402
 from state_lock import acquire_forever, file_lock  # noqa: E402
 from upbit_client import UpbitClient  # noqa: E402
 
@@ -124,12 +124,7 @@ def check_rules(rules, cs, price, hist, now):
 class Alerter:
     def __init__(self, cfg):
         self.cfg = cfg.get("alerts", {})
-        self.tg = {}
-        if self.cfg.get("telegram") and ALERT_ENV.exists():
-            for line in ALERT_ENV.read_text(encoding="utf-8").splitlines():
-                if "=" in line and not line.strip().startswith("#"):
-                    k, v = line.split("=", 1)
-                    self.tg[k.strip()] = v.strip()
+        self.tg = notify.read_env(ALERT_ENV) if self.cfg.get("telegram") else {}
 
     def __call__(self, title, msg):
         log(f"ALERT {title}: {msg}")
@@ -146,15 +141,7 @@ class Alerter:
             except Exception as e:
                 log(f"toast failed: {e}")
         if self.cfg.get("telegram"):
-            tok, chat = self.tg.get("TELEGRAM_BOT_TOKEN"), self.tg.get("TELEGRAM_CHAT_ID")
-            if not (tok and chat):
-                log("telegram is on but guard_alert.env has no TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID")
-                return
-            try:
-                requests.post(f"https://api.telegram.org/bot{tok}/sendMessage",
-                              data={"chat_id": chat, "text": f"[{title}]\n{msg}"}, timeout=10)
-            except Exception as e:
-                log(f"telegram failed: {e}")
+            notify.telegram(f"[{title}]\n{msg}", env=self.tg, log=log)
 
 
 class Guard:
