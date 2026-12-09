@@ -16,7 +16,8 @@
       "type": "rise_from_ref",
       "pct": 15,
       "action": "sell",
-      "fraction": 0.5
+      "fraction": 0.5,
+      "enabled": false
     },
     {
       "name": "flash_crash",
@@ -30,7 +31,8 @@
       "type": "rise_in_window",
       "pct": 7,
       "window_min": 15,
-      "action": "alert"
+      "action": "alert",
+      "enabled": false
     },
     {
       "name": "trailing_stop",

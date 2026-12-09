@@ -1,6 +1,6 @@
 """Intraday price guard for the coins the daily bot holds.
 
-After live_trade.py trades (around 09:10 KST), this process keeps watching the
+After live_trade.py trades (daily, around 10:20 KST), this process keeps watching the
 Upbit prices of the coins in the bot's ledger and reacts when a move crosses one
 of the rules in guard_config.json: send an alert, or sell all or part of the coin.
 
@@ -52,9 +52,11 @@ DEFAULT_GUARD_CONFIG = {
     "max_sell_retries": 3,
     "rules": [
         {"name": "stop_loss", "type": "drop_from_ref", "pct": 8, "action": "sell", "fraction": 1.0},
-        {"name": "take_profit", "type": "rise_from_ref", "pct": 15, "action": "sell", "fraction": 0.5},
+        {"name": "take_profit", "type": "rise_from_ref", "pct": 15, "action": "sell", "fraction": 0.5,
+         "enabled": False},
         {"name": "flash_crash", "type": "drop_in_window", "pct": 5, "window_min": 15, "action": "alert"},
-        {"name": "flash_pump", "type": "rise_in_window", "pct": 7, "window_min": 15, "action": "alert"},
+        {"name": "flash_pump", "type": "rise_in_window", "pct": 7, "window_min": 15, "action": "alert",
+         "enabled": False},
         {"name": "trailing_stop", "type": "drop_from_peak", "pct": 6, "arm_pct": 8,
          "action": "sell", "fraction": 1.0, "enabled": False},
     ],
