@@ -20,3 +20,6 @@ live_trading/guard_state.json
 live_trading/dry_guard_state.json
 live_trading/guard_console.log
 live_trading/*.lock
+btc_prediction_v7/data/
+btc_prediction_v7/results/*_15m.csv
+btc_prediction_v7/results/*_5m.csv
