@@ -36,6 +36,9 @@ class GuardBase(Base):
         self.alerts = []
         self.gcfg = json.loads(json.dumps(G.DEFAULT_GUARD_CONFIG))
 
+    def enable(self, name):
+        next(r for r in self.gcfg["rules"] if r["name"] == name)["enabled"] = True
+
     def guard(self, live):
         return G.Guard(live, self.ex, L.STATE if live else L.DRY_STATE,
                        self.tmp / ("g_live.json" if live else "g_dry.json"),
@@ -69,6 +72,7 @@ class GuardTests(GuardBase):
         self.ex = MovingExchange({"KRW": 300_000, "BTC": 0.01})  # BTC 0.01 is not the bot's
         self.run_bot("--live")
         held = self.btc()
+        self.enable("take_profit")
         g = self.guard(live=True)
         g.step(T0)
         self.ex.move["KRW-BTC"] = 1.16
@@ -138,6 +142,7 @@ class GuardTests(GuardBase):
     def test_restart_keeps_fired_and_new_day_resets(self):
         self.ex = MovingExchange({"KRW": 300_000})
         self.run_bot("--live")
+        self.enable("take_profit")
         self.ex.move["KRW-BTC"] = 1.2
         self.guard(live=True).step(T0)               # take profit: sells half
         held = self.btc()
@@ -151,6 +156,16 @@ class GuardTests(GuardBase):
         g.step(T0 + timedelta(days=1))
         self.assertAlmostEqual(self.btc(), held)       # new reference: +0%
         self.assertEqual(g.gs["coins"]["BTC"]["fired"], {})
+
+    def test_default_rules_only_react_to_drops(self):
+        self.ex = MovingExchange({"KRW": 300_000})
+        self.run_bot("--live")
+        n = len(self.ex.orders)
+        g = self.guard(live=True)
+        g.step(T0)
+        self.ex.move["KRW-BTC"] = 1.3                  # +30%: no take profit, no pump alert by default
+        g.step(T0 + timedelta(minutes=5))
+        self.assertEqual((len(self.ex.orders), self.alerts), (n, []))
 
     def test_trailing_stop_needs_arming(self):
         rule = next(r for r in self.gcfg["rules"] if r["name"] == "trailing_stop")

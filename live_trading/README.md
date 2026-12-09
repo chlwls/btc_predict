@@ -37,14 +37,21 @@
 - 2단계 첫 실행의 `--adopt`는 계좌에 있는 대상 코인(1단계에서 직접 산 것)을 봇 몫으로 넘긴다. 1단계 포지션 없이 시작하면 `--adopt` 없이 실행한다. `--adopt`는 장부가 처음 만들어질 때만 쓸 수 있다.
 - 2단계에서 한도를 낮추지 않는다. 낮추면 1단계 포지션 중 한도를 넘는 만큼을 바로 판다.
 
-## 매일 자동 실행 (3단계)
+## 매일 자동 실행 (작업 스케줄러)
+판단에 쓰는 바이낸스 UTC 00시 1시간봉은 **한국 시간 10:00에 마감**된다. 그 전에 돌리면 어제 데이터라 매매하지 않으므로 매일 **10:20**에 실행한다.
+
+관리자 PowerShell에서 한 번:
+```powershell
+cd $HOME\Desktop\btc_predict\live_trading
+powershell -ExecutionPolicy Bypass -File .\install_live_task.ps1
 ```
-schtasks /Create /F /SC DAILY /ST 10:20 /TN BTC_Live /TR "C:\Users\M\Desktop\btc_predict\live_trading\run_live.bat"
-```
-`run_live.bat`의 `python live_trade.py` 뒤에 ` --live`를 붙여야 실제 주문이 나간다.
+- 기본은 dry run(주문 없음). 실제 주문은 `run_live.bat`의 `python live_trade.py` 뒤에 ` --live`를 붙여야 나간다 (2·3단계)
+- PC가 꺼져 있어 놓친 날은 켜질 때 한 번 실행된다. 절전 중이면 깨워서 실행한다
+- 바로 시험: `Start-ScheduledTask -TaskName BTC_Live` 후 `Get-Content .\live_console.log -Tail 30`
+- 삭제: `Unregister-ScheduledTask -TaskName BTC_Live -Confirm:$false`
 
 ## 급변 감시 (guard.py)
-매일 아침 매매 뒤에도 봇이 가진 코인의 업비트 가격을 5초마다 확인하고, 규칙을 넘는 급변이 생기면 바로 알리거나 판다.
+매일 매매(10:20) 뒤에도 봇이 가진 코인의 업비트 가격을 5초마다 확인하고, 가격이 너무 떨어지면 바로 알리거나 판다. 기본 설정은 **하락에만** 대응한다 (익절·급등 규칙은 꺼져 있음).
 
 - **기준가**: 그날 `live_trade.py`가 매매할 때 쓴 가격(장부의 `ref_prices`). 다음 날 매매가 끝나면 새 기준가로 바뀌고 규칙도 다시 켜진다
 - **기본은 dry run**: `--live`가 없으면 실제 주문 없이 알림만 보내고 `dry_state.json` 가상 장부에서만 판 것으로 기록한다
@@ -60,10 +67,12 @@ schtasks /Create /F /SC DAILY /ST 10:20 /TN BTC_Live /TR "C:\Users\M\Desktop\btc
 | 이름 | 종류(`type`) | 기준 | 대응 |
 |---|---|---|---|
 | `stop_loss` | `drop_from_ref` | 기준가 대비 **-8%** | 전량 매도 |
-| `take_profit` | `rise_from_ref` | 기준가 대비 **+15%** | 절반 매도 (`fraction` 0.5) |
+| `take_profit` | `rise_from_ref` | 기준가 대비 +15% | 절반 매도 (기본 꺼짐) |
 | `flash_crash` | `drop_in_window` | **15분** 안에 고점 대비 **-5%** | 알림만 |
-| `flash_pump` | `rise_in_window` | **15분** 안에 저점 대비 **+7%** | 알림만 |
-| `trailing_stop` | `drop_from_peak` | 기준가 대비 +8%(`arm_pct`)까지 오른 뒤 장중 고점 대비 -6% | 전량 매도 (기본 꺼짐, `enabled`) |
+| `flash_pump` | `rise_in_window` | 15분 안에 저점 대비 +7% | 알림만 (기본 꺼짐) |
+| `trailing_stop` | `drop_from_peak` | 기준가 대비 +8%(`arm_pct`)까지 오른 뒤 장중 고점 대비 -6% | 전량 매도 (기본 꺼짐) |
+
+꺼진 규칙은 `"enabled": false`. 켜려면 그 줄을 지우거나 `true`로 바꾼다.
 
 - `pct`: 퍼센트 숫자 (8 = 8%)
 - `action`: `"alert"`(알림만) 또는 `"sell"`(매도). `fraction`: 팔 비율 (1.0 전량, 0.5 절반). 남는 금액이 5,000원 미만이면 전량 판다
@@ -78,7 +87,7 @@ schtasks /Create /F /SC DAILY /ST 10:20 /TN BTC_Live /TR "C:\Users\M\Desktop\btc
 
 ### 실행 (PowerShell)
 ```powershell
-cd C:\Users\M\Desktop\btc_predict\live_trading
+cd $HOME\Desktop\btc_predict\live_trading
 ..\.venv\Scripts\python.exe guard.py --once    # 한 번 확인하고 종료
 ..\.venv\Scripts\python.exe guard.py           # 계속 감시 (Ctrl+C로 종료)
 ```
@@ -87,7 +96,7 @@ cd C:\Users\M\Desktop\btc_predict\live_trading
 ### PC에서 항상 켜 두기
 관리자 PowerShell에서 한 번:
 ```powershell
-cd C:\Users\M\Desktop\btc_predict\live_trading
+cd $HOME\Desktop\btc_predict\live_trading
 powershell -ExecutionPolicy Bypass -File .\install_guard_task.ps1
 ```
 - 로그인하면 `run_guard.bat`이 자동으로 켜지고, 꺼지면 다시 켠다 (bat 자체도 30초 뒤 재시작)
@@ -97,6 +106,12 @@ powershell -ExecutionPolicy Bypass -File .\install_guard_task.ps1
 - PC가 절전에 들어가면 감시도 멈춘다. 전원이 연결된 동안 절전을 끄려면 `powercfg /change standby-timeout-ac 0`
 - VPN이 끊겨 IP가 바뀌면 업비트 주문 API가 거절한다. 감시는 시세로 계속 동작하고, 매도 실패를 알린 뒤 60초 간격으로 3번까지 다시 시도한다
 - 오프라인 테스트: `python test_guard.py`
+
+## ZIP으로 새 버전 받을 때
+GitHub에서 ZIP을 받아 덮어쓸 때 아래 파일은 **내 PC에만 있으니 지우지 말고 그대로 둔다** (ZIP에는 없다):
+`upbit_keys.env`, `guard_alert.env`, `live_state.json`, `dry_state.json`, `guard_state.json`, `dry_guard_state.json`, `live_log.csv`, `*.log`.
+덮어쓰기 전에 작업을 멈추고(`Stop-ScheduledTask -TaskName BTC_Guard`), 덮어쓴 뒤 다시 켠다(`Start-ScheduledTask -TaskName BTC_Guard`).
+`guard_config.json`, `config.json`을 직접 고쳤다면 덮어쓰기 전에 따로 복사해 둔다.
 
 ## 주의
 - 봇은 장부에 적힌 만큼만 자기 것으로 본다. 그래도 봇이 산 코인을 앱에서 따로 팔면 장부가 줄어든 잔고에 맞춰지고, 킬 스위치는 그걸 손실로 본다. 봇 몫은 손대지 말 것
