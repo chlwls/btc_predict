@@ -15,3 +15,8 @@ live_trading/dry_state.json
 live_trading/live_log.csv
 live_trading/live_console.log
 live_trading/__pycache__/
+live_trading/guard_alert.env
+live_trading/guard_state.json
+live_trading/dry_guard_state.json
+live_trading/guard_console.log
+live_trading/*.lock

@@ -34,6 +34,7 @@ import portfolio_frozen as P  # noqa: E402
 import strategy_frozen as S  # noqa: E402
 from paper_trade_multi import fetch_all, frozen_hash  # noqa: E402
 from upbit_client import UpbitClient, DryRunClient  # noqa: E402
+from state_lock import file_lock  # noqa: E402
 
 CONFIG = ROOT / "config.json"
 KEYS = ROOT / "upbit_keys.env"
@@ -210,7 +211,12 @@ def main():
     cfg = load_config()
     mode = "LIVE" if a.live else "DRY_RUN"
     state_file = STATE if a.live else DRY_STATE
+    # guard.py edits the same ledger when it sells intraday; never write it at the same time.
+    with file_lock(state_file):
+        run(a, cfg, mode, state_file)
 
+
+def run(a, cfg, mode, state_file):
     ak, sk = load_keys()
     if a.live and not (ak and sk):
         sys.exit("--live needs UPBIT_ACCESS_KEY / UPBIT_SECRET_KEY in upbit_keys.env")
@@ -324,6 +330,9 @@ def main():
         simulate_fills(state, orders, cfg["upbit_fee"])
     state["units"] = units
     state["frozen_hash"] = frozen_hash()
+    # Reference prices for guard.py: intraday moves are measured from this run's prices.
+    state["ref_prices"] = prices
+    state["ref_time"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     if errors:
         log(f"{errors} order(s) failed. Decision not marked done; run again to retry.")
     else:
