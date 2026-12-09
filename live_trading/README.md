@@ -43,11 +43,66 @@ schtasks /Create /F /SC DAILY /ST 10:20 /TN BTC_Live /TR "C:\Users\M\Desktop\btc
 ```
 `run_live.bat`의 `python live_trade.py` 뒤에 ` --live`를 붙여야 실제 주문이 나간다.
 
+## 급변 감시 (guard.py)
+매일 아침 매매 뒤에도 봇이 가진 코인의 업비트 가격을 5초마다 확인하고, 규칙을 넘는 급변이 생기면 바로 알리거나 판다.
+
+- **기준가**: 그날 `live_trade.py`가 매매할 때 쓴 가격(장부의 `ref_prices`). 다음 날 매매가 끝나면 새 기준가로 바뀌고 규칙도 다시 켜진다
+- **기본은 dry run**: `--live`가 없으면 실제 주문 없이 알림만 보내고 `dry_state.json` 가상 장부에서만 판 것으로 기록한다
+- **봇 장부만**: 장부(`holdings`)에 있는 코인만 보고, 판 만큼 장부에 반영한다. 계좌의 다른 코인은 건드리지 않는다
+- **충돌 방지**: 매일 매매와 감시가 장부를 동시에 쓰지 않도록 잠근다(`*.lock`). 매일 매매 중에는 감시 매도를 잠깐 미룬다
+- **킬 스위치**: `halted` 상태면 감시는 알림만 보낸다
+- **한 번만**: 같은 규칙은 코인마다 하루 한 번만 동작한다. 감시를 껐다 켜도 기억한다(`guard_state.json`). 급변(창) 규칙은 창 길이마다 한 번
+- 감시가 판 코인은 다음 날 아침 매매에서 전략 신호가 여전히 보유면 다시 산다 (전략은 그대로)
+
+### 규칙 바꾸기: `guard_config.json`
+기본값:
+
+| 이름 | 종류(`type`) | 기준 | 대응 |
+|---|---|---|---|
+| `stop_loss` | `drop_from_ref` | 기준가 대비 **-8%** | 전량 매도 |
+| `take_profit` | `rise_from_ref` | 기준가 대비 **+15%** | 절반 매도 (`fraction` 0.5) |
+| `flash_crash` | `drop_in_window` | **15분** 안에 고점 대비 **-5%** | 알림만 |
+| `flash_pump` | `rise_in_window` | **15분** 안에 저점 대비 **+7%** | 알림만 |
+| `trailing_stop` | `drop_from_peak` | 기준가 대비 +8%(`arm_pct`)까지 오른 뒤 장중 고점 대비 -6% | 전량 매도 (기본 꺼짐, `enabled`) |
+
+- `pct`: 퍼센트 숫자 (8 = 8%)
+- `action`: `"alert"`(알림만) 또는 `"sell"`(매도). `fraction`: 팔 비율 (1.0 전량, 0.5 절반). 남는 금액이 5,000원 미만이면 전량 판다
+- 규칙을 더 넣거나 빼도 된다. 같은 `type`을 여러 개 둘 수 있다 (예: -5% 절반, -10% 전량)
+- `poll_sec`: 확인 간격(초). `heartbeat_min`: 정상 동작 로그 간격(분)
+- 바꾼 뒤에는 감시를 다시 시작해야 적용된다
+
+### 알림
+- 기본: Windows 알림(작업 표시줄 풍선)과 `guard_console.log`
+- 휴대폰으로 받으려면 텔레그램: `guard_alert.env.example`을 `guard_alert.env`로 복사해 봇 토큰과 chat id를 넣고 `guard_config.json`의 `"telegram": true`
+- 시험: `python guard.py --test-alert`
+
+### 실행 (PowerShell)
+```powershell
+cd C:\Users\M\Desktop\btc_predict\live_trading
+..\.venv\Scripts\python.exe guard.py --once    # 한 번 확인하고 종료
+..\.venv\Scripts\python.exe guard.py           # 계속 감시 (Ctrl+C로 종료)
+```
+감시 모드는 매일 매매와 맞춘다. 1단계(dry run)면 `guard.py`, 2·3단계(`--live`)면 `guard.py --live`.
+
+### PC에서 항상 켜 두기
+관리자 PowerShell에서 한 번:
+```powershell
+cd C:\Users\M\Desktop\btc_predict\live_trading
+powershell -ExecutionPolicy Bypass -File .\install_guard_task.ps1
+```
+- 로그인하면 `run_guard.bat`이 자동으로 켜지고, 꺼지면 다시 켠다 (bat 자체도 30초 뒤 재시작)
+- 실제 매도로 바꾸려면 `run_guard.bat`의 `set GUARD_ARGS=`를 `set GUARD_ARGS=--live`로 바꾼다
+- 확인: `Get-ScheduledTask -TaskName BTC_Guard` / 로그: `Get-Content .\guard_console.log -Tail 20 -Wait`
+- 끄기: `Stop-ScheduledTask -TaskName BTC_Guard` / 삭제: `Unregister-ScheduledTask -TaskName BTC_Guard -Confirm:$false`
+- PC가 절전에 들어가면 감시도 멈춘다. 전원이 연결된 동안 절전을 끄려면 `powercfg /change standby-timeout-ac 0`
+- VPN이 끊겨 IP가 바뀌면 업비트 주문 API가 거절한다. 감시는 시세로 계속 동작하고, 매도 실패를 알린 뒤 60초 간격으로 3번까지 다시 시도한다
+- 오프라인 테스트: `python test_guard.py`
+
 ## 주의
 - 봇은 장부에 적힌 만큼만 자기 것으로 본다. 그래도 봇이 산 코인을 앱에서 따로 팔면 장부가 줄어든 잔고에 맞춰지고, 킬 스위치는 그걸 손실로 본다. 봇 몫은 손대지 말 것
 - 원화를 출금해 계좌 원화가 봇 장부 현금보다 적어지면 역시 손실로 계산된다
 - 신호는 Binance 가격, 체결은 업비트 원화 가격이라 김치 프리미엄이나 환율에 따라 결과가 조금 다를 수 있다
 - 업비트 수수료 0.05%는 백테스트 가정(0.15~0.20%)보다 낮다
 - 이 코드는 업비트 실제 API에 연결해 시험하지 못했다(개발 환경에서 접속 차단). 주문 로직은 가짜 거래소로 300일 시뮬레이션해 검증했다
-- 기록: `live_log.csv`(주문), `live_console.log`(실행 출력), `live_state.json`(실전 상태·장부), `dry_state.json`(dry run 상태·가상 장부)
+- 기록: `live_log.csv`(주문, 감시 매도는 mode `GUARD_LIVE`/`GUARD_DRY`), `live_console.log`(실행 출력), `live_state.json`(실전 상태·장부), `dry_state.json`(dry run 상태·가상 장부)
 - 오프라인 테스트: `python test_live_trade.py` (가짜 거래소, 네트워크·키 불필요)

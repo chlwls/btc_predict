@@ -1,0 +1,49 @@
+{
+  "poll_sec": 5,
+  "heartbeat_min": 30,
+  "retry_sec": 60,
+  "max_sell_retries": 3,
+  "rules": [
+    {
+      "name": "stop_loss",
+      "type": "drop_from_ref",
+      "pct": 8,
+      "action": "sell",
+      "fraction": 1.0
+    },
+    {
+      "name": "take_profit",
+      "type": "rise_from_ref",
+      "pct": 15,
+      "action": "sell",
+      "fraction": 0.5
+    },
+    {
+      "name": "flash_crash",
+      "type": "drop_in_window",
+      "pct": 5,
+      "window_min": 15,
+      "action": "alert"
+    },
+    {
+      "name": "flash_pump",
+      "type": "rise_in_window",
+      "pct": 7,
+      "window_min": 15,
+      "action": "alert"
+    },
+    {
+      "name": "trailing_stop",
+      "type": "drop_from_peak",
+      "pct": 6,
+      "arm_pct": 8,
+      "action": "sell",
+      "fraction": 1.0,
+      "enabled": false
+    }
+  ],
+  "alerts": {
+    "windows_toast": true,
+    "telegram": false
+  }
+}
