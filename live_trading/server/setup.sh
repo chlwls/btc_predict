@@ -21,6 +21,9 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv python3-
 echo "== 2/6 서버 시간대를 한국 시간으로"
 sudo timedatectl set-timezone Asia/Seoul
 
+echo "   IPv4 우선 사용 (업비트 허용 IP는 IPv4라서, IPv6로 나가면 주문이 거절됨)"
+grep -q '^precedence ::ffff:0:0/96' /etc/gai.conf 2>/dev/null || echo 'precedence ::ffff:0:0/96  100' | sudo tee -a /etc/gai.conf >/dev/null
+
 echo "== 3/6 메모리가 작으면 스왑 1GB 추가"
 MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 if [ "$MEM_MB" -lt 1500 ] && ! swapon --show | grep -q .; then

@@ -18,4 +18,4 @@ echo "== 감시 로그 (guard_console.log 마지막 10줄)"
 tail -n 10 "$DIR/guard_console.log" 2>/dev/null || echo "   아직 없음"
 echo
 echo "== 서버 공인 IP (업비트 키에 등록할 IP)"
-echo "   $(curl -s --max-time 5 https://checkip.amazonaws.com || echo 확인 실패)"
+echo "   $(curl -4 -s --max-time 5 https://checkip.amazonaws.com || echo 확인 실패)"
