@@ -28,3 +28,5 @@ live_trading/*.bak
 live_trading/*.new
 btc_prediction_v8/data/
 btc_prediction_v8/results/
+btc_prediction_v9/data/
+btc_prediction_v9/results/
