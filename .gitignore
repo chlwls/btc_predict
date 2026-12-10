@@ -26,3 +26,5 @@ btc_prediction_v7/results/*_5m.csv
 live_trading/bot_mode.env
 live_trading/*.bak
 live_trading/*.new
+btc_prediction_v8/data/
+btc_prediction_v8/results/
