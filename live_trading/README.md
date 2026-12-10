@@ -1,9 +1,17 @@
-# 업비트 자동매매 (V6 MULTI_TREND)
+# 업비트 자동매매 (BTC 추세 추종)
 
-모의매매와 **같은 고정 전략**(`paper_trading/strategy_frozen.py`, `portfolio_frozen.py`)을 업비트 원화 마켓에서 매매한다.
+모의매매와 **같은 고정 전략**(`paper_trading/strategy_frozen.py`)을 업비트 원화 마켓에서 매매한다.
 - 신호: Binance USDT 1시간봉 (전략을 검증한 데이터)
 - 주문: 업비트 원화 마켓 시장가
-- 업비트 원화 마켓에 없는 코인의 몫은 현금으로 둔다 (실행할 때 출력됨)
+- 대상: `config.json`의 `"portfolio"`
+  - `"BTC"` (기본, 2026-12-10부터): BTC 하나 (`portfolio_btc_frozen.py`). 모의매매 `paper_trade.py`와 같은 전략
+  - `"MULTI"`: V6 코인 10개 (`portfolio_frozen.py`). 업비트 원화 마켓에 없는 코인의 몫은 현금
+- BTC로 바꾼 이유: V8(생존 편향 없는 검증)에서 코인 여러 개(Sharpe 0.67)보다 BTC 하나(1.06)가 나았다. `btc_prediction_v8/README_v8.md`
+
+### 2026-12-10 변경 (MULTI → BTC)
+- `config.json`: `"portfolio": "BTC"`, `"kill_drawdown": 0.5` (BTC 추세의 백테스트 최대낙폭이 -43%라 36%면 정상적인 하락에도 멈춤)
+- `guard_config.json`: `stop_loss`는 **알림만** (V9에서 -8% 손절 매도가 Sharpe를 낮춤. `btc_prediction_v9/README_v9.md`)
+- 기존 장부(`dry_state.json`, `live_state.json`)에 BTC 말고 다른 코인이 있으면 봇이 멈추고 알려 준다. 그 코인은 앱에서 팔고 장부 파일을 지운 뒤 다시 실행한다. 현금과 BTC만 있으면 장부를 그대로 이어 쓴다
 
 ## 안전장치
 | 장치 | 내용 |
@@ -11,12 +19,12 @@
 | 기본값은 dry run | `--live`를 붙이지 않으면 주문 없이 계획만 출력한다 |
 | 투자 한도 | `config.json`의 `capital_cap_krw`보다 많이 운용하지 않는다 |
 | 봇 장부 | 봇은 자기가 산 코인과 자기 몫 원화만 장부(`live_state.json`의 `cash`, `holdings`)에 기록하고 그것만 사고판다. 계좌에 원래 있던 코인이나 한도 밖 원화는 건드리지 않는다 |
-| 킬 스위치 | 봇 장부 기준 자산이 최고점 대비 36% 하락하면 모든 매매를 멈춘다. `live_state.json`에서 `"halted": true`를 지워야 다시 시작한다 |
+| 킬 스위치 | 봇 장부 기준 자산이 최고점 대비 50% 하락하면 모든 매매를 멈춘다. `live_state.json`에서 `"halted": true`를 지워야 다시 시작한다 |
 | 데이터 누락 차단 | 바이낸스 시세가 한 코인이라도 안 받아지면 그날은 주문하지 않는다 (예전에는 그 코인을 팔았음) |
 | 주문 실패 | 주문이 하나라도 실패하면 그 판단을 완료로 표시하지 않는다. 다시 실행하면 남은 차이만 주문한다 |
 | 하루 1회 | 같은 판단 시점에는 한 번만 매매한다 (`--force`로 재실행 가능) |
 | 오래된 데이터 차단 | 시세 데이터가 판단 시점보다 6시간 넘게 지났으면 매매하지 않는다 |
-| 최소 주문 | 5,000원 미만 주문은 하지 않는다. 목표와 차이가 1칸(한도/10)의 10% 미만이면 매매하지 않는다. 매도 수량은 소수 8자리에서 내림한다 |
+| 최소 주문 | 5,000원 미만 주문은 하지 않는다. 목표와 차이가 1칸(BTC는 한도 전체, MULTI는 한도/10)의 10% 미만이면 매매하지 않는다. 매도 수량은 소수 8자리에서 내림한다 |
 
 ## 준비 (한 번만)
 1. 패키지 설치: 저장소 루트에서 venv를 만들고 `python -m pip install -r requirements.txt` (루트 [README](../README.md#설치-venv-한-번만) 참고)
@@ -54,7 +62,7 @@ powershell -ExecutionPolicy Bypass -File .\install_live_task.ps1
 - 삭제: `Unregister-ScheduledTask -TaskName BTC_Live -Confirm:$false`
 
 ## 급변 감시 (guard.py)
-매일 매매(10:20) 뒤에도 봇이 가진 코인의 업비트 가격을 5초마다 확인하고, 가격이 너무 떨어지면 바로 알리거나 판다. 기본 설정은 **하락에만** 대응한다 (익절·급등 규칙은 꺼져 있음).
+매일 매매(10:20) 뒤에도 봇이 가진 코인의 업비트 가격을 5초마다 확인하고, 가격이 너무 떨어지면 바로 알린다. 기본 설정은 **하락 알림만** 보내고 팔지 않는다 (V9: 장중 손절 매도는 성과를 낮췄다. 매도 규칙은 설정으로 켤 수 있다).
 
 - **기준가**: 그날 `live_trade.py`가 매매할 때 쓴 가격(장부의 `ref_prices`). 다음 날 매매가 끝나면 새 기준가로 바뀌고 규칙도 다시 켜진다
 - **기본은 dry run**: `--live`가 없으면 실제 주문 없이 알림만 보내고 `dry_state.json` 가상 장부에서만 판 것으로 기록한다
@@ -69,7 +77,7 @@ powershell -ExecutionPolicy Bypass -File .\install_live_task.ps1
 
 | 이름 | 종류(`type`) | 기준 | 대응 |
 |---|---|---|---|
-| `stop_loss` | `drop_from_ref` | 기준가 대비 **-8%** | 전량 매도 |
+| `stop_loss` | `drop_from_ref` | 기준가 대비 **-8%** | 알림만 (V9 결과로 매도 끔. 다시 켜려면 `"action": "sell", "fraction": 1.0`) |
 | `take_profit` | `rise_from_ref` | 기준가 대비 +15% | 절반 매도 (기본 꺼짐) |
 | `flash_crash` | `drop_in_window` | **15분** 안에 고점 대비 **-5%** | 알림만 |
 | `flash_pump` | `rise_in_window` | 15분 안에 저점 대비 +7% | 알림만 (기본 꺼짐) |

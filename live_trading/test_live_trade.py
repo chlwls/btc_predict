@@ -67,7 +67,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         L.STATE, L.DRY_STATE, L.LOG = self.tmp / "live.json", self.tmp / "dry.json", self.tmp / "log.csv"
-        L.CONFIG = self.tmp / "none.json"  # defaults
+        L.CONFIG = self.tmp / "cfg.json"  # defaults, but the V6 10-coin portfolio these tests were written for
+        L.CONFIG.write_text(json.dumps({"portfolio": "MULTI"}))
         L.time.sleep = lambda s: None
         self.panel = make_panel()
         L.fetch_all = lambda: self.panel
@@ -151,6 +152,50 @@ class Tests(Base):
     def test_volume_rounds_down(self):
         self.assertEqual(volume_str(0.123456789), "0.12345678")
         self.assertEqual(volume_str(45), "45.00000000")
+
+
+class BtcPortfolioTests(Base):
+    """config.json "portfolio": "BTC" (the default since 2026-12-10)."""
+
+    def setUp(self):
+        super().setUp()
+        L.CONFIG.write_text(json.dumps({"portfolio": "BTC"}))
+        self.panel = self.panel[["BTCUSDT"]]
+
+    def test_whole_capital_is_one_btc_slot(self):
+        self.run_bot(keys=False)
+        st = self.state(live=False)
+        self.assertEqual(st["portfolio"], "BTC")
+        w = st["units"]["BTCUSDT"]
+        self.assertGreater(w, 0.9)                                   # steady uptrend -> ~full exposure
+        self.assertAlmostEqual(st["holdings"]["BTC"] * PRICE["KRW-BTC"], 300_000 * w * (1 - 0.002), delta=300)
+        self.assertEqual(set(st["holdings"]), {"BTC"})
+
+    def test_only_btc_is_fetched_and_checked(self):
+        self.panel = make_panel()[["BTCUSDT"]]                       # no altcoin data at all
+        self.ex = FakeExchange({"KRW": 300_000})
+        self.run_bot("--live")
+        self.assertEqual({o[1] for o in self.ex.orders}, {"KRW-BTC"})
+
+    def test_switch_from_multi_refuses_with_altcoins_in_ledger(self):
+        L.CONFIG.write_text(json.dumps({"portfolio": "MULTI"}))
+        self.panel = make_panel()
+        self.run_bot(keys=False)                                     # V6 dry ledger with 9 coins
+        L.CONFIG.write_text(json.dumps({"portfolio": "BTC"}))
+        self.panel = make_panel()[["BTCUSDT"]]
+        self.panel.index = self.panel.index + pd.Timedelta("1D")
+        with self.assertRaises(SystemExit):
+            self.run_bot(keys=False)
+
+    def test_switch_from_multi_with_cash_only_keeps_ledger(self):
+        L.DRY_STATE.write_text(json.dumps({"units": {"ETHUSDT": 0.0}, "last_decision": None, "peak": 300000.0,
+                                           "halted": False, "frozen_hash": "old", "cash": 300000.0,
+                                           "holdings": {}}))           # pre-2026-12-10 ledger, all cash
+        self.run_bot(keys=False)
+        st = self.state(live=False)
+        self.assertEqual(st["portfolio"], "BTC")
+        self.assertGreater(st["holdings"]["BTC"], 0)
+        self.assertNotIn("ETHUSDT", st["units"])
 
 
 if __name__ == "__main__":

@@ -51,7 +51,7 @@ DEFAULT_GUARD_CONFIG = {
     "retry_sec": 60,
     "max_sell_retries": 3,
     "rules": [
-        {"name": "stop_loss", "type": "drop_from_ref", "pct": 8, "action": "sell", "fraction": 1.0},
+        {"name": "stop_loss", "type": "drop_from_ref", "pct": 8, "action": "alert"},  # V9: selling hurt
         {"name": "take_profit", "type": "rise_from_ref", "pct": 15, "action": "sell", "fraction": 0.5,
          "enabled": False},
         {"name": "flash_crash", "type": "drop_in_window", "pct": 5, "window_min": 15, "action": "alert"},

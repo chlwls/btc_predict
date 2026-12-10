@@ -1,4 +1,7 @@
-"""Upbit auto-trading of the frozen V6 MULTI_TREND portfolio.
+"""Upbit auto-trading of a frozen trend portfolio.
+
+config.json "portfolio": "BTC" (default since 2026-12-10, paper_trading/portfolio_btc_frozen.py)
+or "MULTI" (the V6 10-coin portfolio, paper_trading/portfolio_frozen.py).
 
 Default is DRY RUN: computes and prints the orders, places nothing.
 Real orders only with --live.
@@ -18,6 +21,7 @@ same account are never sold and never hide a loss from the kill switch.
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import sys
@@ -30,9 +34,10 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent / "paper_trading"))
-import portfolio_frozen as P  # noqa: E402
+import portfolio_btc_frozen  # noqa: E402
+import portfolio_frozen  # noqa: E402
 import strategy_frozen as S  # noqa: E402
-from paper_trade_multi import fetch_all, frozen_hash  # noqa: E402
+from paper_trade_multi import fetch_recent  # noqa: E402
 from upbit_client import UpbitClient, DryRunClient  # noqa: E402
 from state_lock import file_lock  # noqa: E402
 import notify  # noqa: E402
@@ -43,9 +48,13 @@ STATE = ROOT / "live_state.json"
 DRY_STATE = ROOT / "dry_state.json"
 LOG = ROOT / "live_log.csv"
 
+PORTFOLIOS = {"BTC": portfolio_btc_frozen, "MULTI": portfolio_frozen}
+P = portfolio_btc_frozen  # set from config.json in run()
+
 DEFAULT_CONFIG = {
+    "portfolio": "BTC",           # "BTC" (BTC_TREND) or "MULTI" (V6 10 coins)
     "capital_cap_krw": 300_000,   # the bot never manages more than this
-    "kill_drawdown": 0.36,        # halt if managed value falls 36% below its peak (1.5x backtest MDD)
+    "kill_drawdown": 0.50,        # halt if managed value falls 50% below its peak (BTC_TREND backtest MDD -43%)
     "rebalance_tolerance": 0.10,  # act on a coin only if off target by >= 10% of one slot
     "min_order_krw": 5_000,       # Upbit minimum order
     "fee_buffer": 0.002,          # keep 0.2% of KRW aside for fees
@@ -84,6 +93,32 @@ def load_keys():
     return ak, sk
 
 
+def use_portfolio(cfg):
+    global P
+    name = str(cfg.get("portfolio", "BTC")).upper()
+    if name not in PORTFOLIOS:
+        sys.exit(f"config.json portfolio must be one of {sorted(PORTFOLIOS)}, got {name!r}")
+    P = PORTFOLIOS[name]
+    return name
+
+
+def fetch_all():
+    closes = {}
+    for sym in P.UNIVERSE:
+        try:
+            closes[sym] = fetch_recent(sym)
+        except Exception as e:  # check_data() then blocks the day's orders
+            print(f"WARNING: {sym} fetch failed ({e})")
+    return pd.DataFrame(closes)
+
+
+def frozen_hash():
+    h = hashlib.sha256()
+    for f in [S.__file__, P.__file__]:
+        h.update(Path(f).read_bytes())
+    return h.hexdigest()[:12]
+
+
 def market_of(symbol):
     return "KRW-" + symbol.replace("USDT", "")
 
@@ -94,7 +129,7 @@ def currency_of(symbol):
 
 def new_state():
     return {"units": {}, "last_decision": None, "peak": 0.0, "halted": False,
-            "frozen_hash": frozen_hash(), "cash": None, "holdings": {}}
+            "frozen_hash": frozen_hash(), "cash": None, "holdings": {}, "portfolio": None}
 
 
 def init_ledger(state, balances, prices, cfg, adopt):
@@ -232,6 +267,7 @@ def main():
 
 
 def run(a, cfg, mode, state_file):
+    pname = use_portfolio(cfg)
     ak, sk = load_keys()
     if a.live and not (ak and sk):
         sys.exit("--live needs UPBIT_ACCESS_KEY / UPBIT_SECRET_KEY in upbit_keys.env")
@@ -241,6 +277,17 @@ def run(a, cfg, mode, state_file):
     state.setdefault("cash", None)
     state.setdefault("holdings", {})
     fresh = state["cash"] is None
+    prev = state.get("portfolio") or (None if fresh else "MULTI")  # ledgers before 2026-12-10 were V6
+    if prev and prev != pname:
+        outside = [c for c, v in state["holdings"].items() if v > 0 and c + "USDT" not in P.UNIVERSE]
+        if outside:
+            sys.exit(f"{state_file.name} holds {outside} from the {prev} portfolio, which {pname} does not "
+                     f"trade. Sell them in the Upbit app and delete {state_file.name} (or set "
+                     f'"portfolio": "{prev}" in config.json).')
+        log(f"portfolio changed {prev} -> {pname}: strategy state reset, ledger kept")
+        state["units"] = {}
+        state["frozen_hash"] = frozen_hash()
+    state["portfolio"] = pname
     if a.adopt and not fresh:
         sys.exit(f"--adopt is only for the first run ({state_file.name} already has a ledger)")
     if a.live:
@@ -249,8 +296,8 @@ def run(a, cfg, mode, state_file):
         virtual = {"KRW": float(cfg["capital_cap_krw"])} if fresh else \
             {"KRW": state["cash"], **state["holdings"]}
         client = DryRunClient(real, virtual)
-    log(f"mode={mode} cap={cfg['capital_cap_krw']:,} KRW keys={'yes' if real else 'no'} "
-        f"state={state_file.name}")
+    log(f"mode={mode} portfolio={pname} cap={cfg['capital_cap_krw']:,} KRW "
+        f"keys={'yes' if real else 'no'} state={state_file.name}")
 
     if state.get("frozen_hash") != frozen_hash():
         log("WARNING: frozen strategy files changed since this account started.")

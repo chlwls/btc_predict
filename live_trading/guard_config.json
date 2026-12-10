@@ -8,8 +8,7 @@
       "name": "stop_loss",
       "type": "drop_from_ref",
       "pct": 8,
-      "action": "sell",
-      "fraction": 1.0
+      "action": "alert"
     },
     {
       "name": "take_profit",

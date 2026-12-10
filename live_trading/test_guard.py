@@ -35,6 +35,9 @@ class GuardBase(Base):
         G.time.sleep = lambda s: None
         self.alerts = []
         self.gcfg = json.loads(json.dumps(G.DEFAULT_GUARD_CONFIG))
+        # The default stop_loss only alerts since V9; these tests exercise the sell path.
+        sl = next(r for r in self.gcfg["rules"] if r["name"] == "stop_loss")
+        sl.update(action="sell", fraction=1.0)
 
     def enable(self, name):
         next(r for r in self.gcfg["rules"] if r["name"] == name)["enabled"] = True
@@ -50,6 +53,18 @@ class GuardBase(Base):
 
 
 class GuardTests(GuardBase):
+    def test_default_stop_loss_only_alerts(self):
+        self.gcfg = json.loads(json.dumps(G.DEFAULT_GUARD_CONFIG))
+        self.ex = MovingExchange({})
+        self.run_bot(keys=False)
+        st = self.state(live=False)
+        g = self.guard(live=False)
+        g.step(T0)
+        self.ex.move["KRW-BTC"] = 0.91                 # -9%
+        g.step(T0 + timedelta(hours=3))
+        self.assertEqual(self.state(live=False)["holdings"]["BTC"], st["holdings"]["BTC"])
+        self.assertIn("stop_loss", self.alerts[-1][0])
+
     def test_dry_stop_loss_sells_virtual_ledger_once(self):
         self.ex = MovingExchange({})
         self.run_bot(keys=False)                       # dry daily run: virtual 300k
